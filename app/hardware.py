@@ -107,3 +107,16 @@ def probe(h3_weights_present: bool = False) -> HardwareInfo:
 
 def as_dict(h3_weights_present: bool = False) -> dict:
     return asdict(probe(h3_weights_present=h3_weights_present))
+
+
+if __name__ == "__main__":
+    import json
+
+    present = False
+    try:
+        from app.h3_manager import h3_weights_complete
+
+        present = h3_weights_complete()
+    except Exception:
+        pass
+    print(json.dumps(as_dict(present), ensure_ascii=False, indent=2))

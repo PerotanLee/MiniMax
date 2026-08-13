@@ -42,3 +42,11 @@ def test_ui_index():
     res = client.get("/")
     assert res.status_code == 200
     assert "MiniMax H3 Studio" in res.text
+
+
+def test_hardware_probe():
+    from app.hardware import probe
+
+    info = probe(h3_weights_present=False)
+    assert info.ram_gb > 0
+    assert info.recommended_engine in {"minimax_h3", "cpu_studio"}

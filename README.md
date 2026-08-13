@@ -1,50 +1,68 @@
 # MiniMax H3 Studio
 
-このリポジトリは、[MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) をローカルで動かすための実行環境と、画像・動画生成用の Web UI です。
+手元の GPU マシンで [MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) を動かすためのローカル実行環境と、画像・動画生成 Web UI です。
 
-MiniMax H3 はテキスト / 画像 / 参照メディアから **映像とステレオ音声を同時に生成する** 33B の Omni Transformer です。公式の推奨推論経路（Hugging Face `diffusers` の `ModularPipeline`）を組み込んでいます。
+## ローカル実行（24GB GPU / 64GB RAM）
 
-## このマシンでの動作
+この Cloud Agent セッションは Cursor のクラウド VM 上にあり、手元 PC へは移せません。**GPU がある自分の PC で**次を実行します。
 
-| 項目 | 内容 |
-| --- | --- |
-| H3 本体 | GPU と大きなホスト RAM が必要（公式: 量子化時でも GPU 12GB+ とホスト RAM 約 75GB。BF16 は多枚 GPU） |
-| GPU なし / RAM 16GB の場合 | **CPU スタジオエンジン**（SD-Turbo）で同じ Web UI から画像と短い動画を生成 |
-| GPU 導入後 | 同じ UI が自動的に MiniMax H3-Base（768p、ネイティブ音声）へ切り替わる |
-
-H3 の完全な 2K ワークフロー（H3-Context-IR と H3-Regenerate-2K）は MiniMax 側のホスト API モジュールであり、オープンウェイトには含まれていません。ローカルで動くのは **H3-Base（768p）** です。
-
-## 起動
+### Linux / WSL
 
 ```bash
-bash scripts/install.sh
-bash scripts/download_models.sh cpu-studio   # CPU 用画像モデル
-bash scripts/start.sh
+git clone https://github.com/PerotanLee/MiniMax.git
+cd MiniMax
+git checkout cursor/minimax-h3-local-studio-82aa   # またはマージ後の main
+bash scripts/run_local.sh
 ```
 
-ブラウザで [http://127.0.0.1:7860](http://127.0.0.1:7860) を開きます。
+ブラウザで http://127.0.0.1:7860 が開きます。初回は FL2VA 重み（約 134GB）のダウンロードと INT8 ロードが入ります。空きディスクは 200GB 以上を推奨します。
 
-## 24GB GPU / 64GB RAM での本体ロード
+### Windows
 
-公式のコンシューマ GPU レシピ（INT8 量子化 + Transformer の CPU オフロード、キャンバス 960×544）です。
+PowerShell（NVIDIA ドライバと Python 3.12+ が必要）:
+
+```powershell
+git clone https://github.com/PerotanLee/MiniMax.git
+cd MiniMax
+git checkout cursor/minimax-h3-local-studio-82aa
+powershell -ExecutionPolicy Bypass -File scripts\run_local.ps1
+```
+
+WSL2 がある場合は Linux 手順の方が安定します。
+
+### このマシンが GPU 機かどうか確認する
 
 ```bash
-export MINIMAX_TARGET_VRAM_GB=24
-export MINIMAX_TARGET_RAM_GB=64
 source .venv/bin/activate
-python scripts/load_h3.py
+python -m app.hardware
 ```
 
-または Web UI の「MiniMax H3 本体をロード」ボタン。FL2VA（テキスト/画像→動画）の重みは約 134GB です。
+`cuda_available: true` と `vram_gb` が約 24 なら、H3 本体ロードの対象です。
 
+## Cursor エージェントも手元で動かしたい場合
 
-## Web UI のモード
+ツール実行をクラウド VM ではなく自分の PC で行うには、GPU マシンで worker を起動します。
 
-- テキスト → 動画（t2va）
-- テキスト → 画像（H3 では先頭フレーム、CPU では SD-Turbo）
-- 画像 → 動画（first-frame / fl2va）
-- 始終フレーム → 動画
-- 参照生成（ref2va。H3 利用時は画像・動画・音声参照）
+```bash
+curl https://cursor.com/install -fsS | bash   # 未導入なら
+agent login
+cd /path/to/MiniMax
+agent worker start --name "gpu-pc"
+```
+
+起動したまま [cursor.com/agents](https://cursor.com/agents) を開き、環境ドロップダウンでそのマシンを選びます。詳細は [My Machines](https://cursor.com/docs/cloud-agent/self-hosted-guides/my-machines.md) です。
+
+## 中身
+
+- 公式 `diffusers` の MiniMax H3（t2va / fl2va）。24GB クラスは INT8 + CPU オフロード、キャンバス 960×544
+- GPU が無いときは CPU スタジオ（SD-Turbo）にフォールバック
+- H3 の 2K 用モジュール（Context-IR / Regenerate-2K）はオープンウェイトに含まれません
+
+## Web UI
+
+- テキスト → 動画 / 画像
+- 画像 → 動画、始終フレーム
+- 「MiniMax H3 本体をロード」ボタン
 
 ## 検証
 
