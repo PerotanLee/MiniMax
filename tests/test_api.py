@@ -1,0 +1,36 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_health():
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    assert res.json()["ok"] is True
+
+
+def test_system():
+    res = client.get("/api/system")
+    assert res.status_code == 200
+    body = res.json()
+    assert "recommended_engine" in body
+    assert "ram_gb" in body
+    assert body["recommended_engine"] in {"minimax_h3", "cpu_studio"}
+
+
+def test_generate_requires_prompt():
+    res = client.post("/api/generate", data={"prompt": "  ", "mode": "t2i"})
+    assert res.status_code == 400
+
+
+def test_i2v_requires_image():
+    res = client.post("/api/generate", data={"prompt": "a cat", "mode": "i2v"})
+    assert res.status_code == 400
+
+
+def test_ui_index():
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "MiniMax H3 Studio" in res.text
