@@ -126,6 +126,17 @@ textarea { resize: vertical; min-height: 120px; }
   background: linear-gradient(145deg, #ffe0b0, #ff7a2e);
 }
 .go:disabled { opacity: 0.55; cursor: wait; }
+.secondary {
+  width: 100%;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  font: inherit;
+  cursor: pointer;
+  color: var(--accent-2);
+  background: #0c0e14;
+}
 
 .progress { margin-top: 12px; }
 .bar { height: 8px; background: #1b1e27; border-radius: 99px; overflow: hidden; }

@@ -34,14 +34,64 @@ function bindPreview(inputId) {
 async function loadSystem() {
   try {
     const sys = await (await fetch("/api/system")).json();
-    const engine = sys.recommended_engine === "minimax_h3" ? "MiniMax H3" : "CPU スタジオ";
-    const gpu = sys.cuda_available ? `${sys.cuda_name} ${sys.vram_gb}GB` : "GPU なし";
-    $("#sys-pill").textContent = `${engine} · ${gpu} · RAM ${sys.ram_gb}GB · CPU ${sys.cpu_count}コア`;
+    const engine = sys.h3_loaded ? "MiniMax H3" : (sys.recommended_engine === "minimax_h3" ? "MiniMax H3" : "CPU スタジオ");
+    const gpu = sys.cuda_available ? `${sys.cuda_name} ${sys.vram_gb}GB` : "GPU 未検出";
+    const dl = sys.h3_status?.message ? ` · ${sys.h3_status.message}` : "";
+    $("#sys-pill").textContent = `${engine} · ${gpu} · RAM ${sys.ram_gb}GB${dl}`;
     $("#engine-note").textContent = (sys.notes || []).join(" ");
+    if (sys.h3_loaded) $("#load-h3").textContent = "H3 本体はロード済み";
   } catch {
     $("#sys-pill").textContent = "システム情報を取得できません";
   }
 }
+
+async function pollH3() {
+  const st = await (await fetch("/api/h3/status")).json();
+  $("#progress").classList.remove("hidden");
+  const gb = (st.bytes || 0) / (1024 ** 3);
+  if (st.download === "running") {
+    $("#bar").style.width = `${Math.min(99, Math.round((gb / 134) * 100))}%`;
+    $("#progress-msg").textContent = st.message || `ダウンロード ${gb.toFixed(1)} GB`;
+    setTimeout(pollH3, 2000);
+    return;
+  }
+  if (st.download === "failed" || st.load === "failed") {
+    $("#progress-msg").textContent = st.error || st.message || "失敗しました";
+    $("#load-h3").disabled = false;
+    return;
+  }
+  if (st.loaded) {
+    $("#bar").style.width = "100%";
+    $("#progress-msg").textContent = "MiniMax H3 本体をロードしました";
+    $("#load-h3").disabled = false;
+    $("#load-h3").textContent = "H3 本体はロード済み";
+    await loadSystem();
+    return;
+  }
+  if (st.complete && !st.loaded) {
+    $("#progress-msg").textContent = "重みは揃いました。GPU 上でロードしています…";
+    const load = await fetch("/api/h3/load", { method: "POST" });
+    const body = await load.json();
+    if (!load.ok) {
+      $("#progress-msg").textContent = body.detail || JSON.stringify(body);
+      $("#load-h3").disabled = false;
+      return;
+    }
+    await pollH3();
+    return;
+  }
+  if (st.download === "succeeded") {
+    setTimeout(pollH3, 1500);
+  }
+}
+
+$("#load-h3").addEventListener("click", async () => {
+  $("#load-h3").disabled = true;
+  $("#progress").classList.remove("hidden");
+  $("#progress-msg").textContent = "H3 本体のダウンロード / ロードを開始します…";
+  await fetch("/api/h3/download", { method: "POST" });
+  await pollH3();
+});
 
 async function loadGallery() {
   const data = await (await fetch("/api/gallery")).json();

@@ -24,11 +24,19 @@ bash scripts/start.sh
 
 ブラウザで [http://127.0.0.1:7860](http://127.0.0.1:7860) を開きます。
 
-GPU マシンで H3 本体を使う場合（数十〜百 GB のダウンロード）:
+## 24GB GPU / 64GB RAM での本体ロード
+
+公式のコンシューマ GPU レシピ（INT8 量子化 + Transformer の CPU オフロード、キャンバス 960×544）です。
 
 ```bash
-bash scripts/download_models.sh h3-diffusers
+export MINIMAX_TARGET_VRAM_GB=24
+export MINIMAX_TARGET_RAM_GB=64
+source .venv/bin/activate
+python scripts/load_h3.py
 ```
+
+または Web UI の「MiniMax H3 本体をロード」ボタン。FL2VA（テキスト/画像→動画）の重みは約 134GB です。
+
 
 ## Web UI のモード
 

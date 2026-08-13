@@ -11,7 +11,15 @@ from PIL import Image
 
 from app import config, hardware, jobs
 from app.engines.base import GenerateRequest
-from app.engines.minimax_h3 import h3_weights_present
+from app.h3_manager import (
+    downloaded_bytes,
+    h3_weights_complete,
+    h3_weights_present,
+    is_loaded,
+    load_h3,
+    read_status,
+    start_download_background,
+)
 
 config.ensure_dirs()
 
@@ -32,7 +40,35 @@ def system() -> dict:
     info["cpu_image_model"] = config.CPU_IMAGE_MODEL
     info["cpu_video_model"] = config.CPU_VIDEO_MODEL
     info["h3_weights_present"] = h3_weights_present()
+    info["h3_weights_complete"] = h3_weights_complete()
+    info["h3_loaded"] = is_loaded()
+    info["h3_status"] = read_status()
+    info["target_vram_gb"] = config.TARGET_VRAM_GB
+    info["target_ram_gb"] = config.TARGET_RAM_GB
     return info
+
+
+@app.get("/api/h3/status")
+def h3_status() -> dict:
+    status = read_status()
+    status["complete"] = h3_weights_complete()
+    status["loaded"] = is_loaded()
+    status["bytes"] = downloaded_bytes()
+    return status
+
+
+@app.post("/api/h3/download")
+def h3_download() -> dict:
+    return start_download_background()
+
+
+@app.post("/api/h3/load")
+def h3_load() -> dict:
+    try:
+        load_h3()
+        return {"ok": True, **read_status(), "loaded": True}
+    except Exception as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @app.get("/api/jobs")

@@ -54,24 +54,33 @@ def probe(h3_weights_present: bool = False) -> HardwareInfo:
 
     blockers: list[str] = []
     notes: list[str] = []
+    target_vram = float(os.environ.get("MINIMAX_TARGET_VRAM_GB", "24"))
+    target_ram = float(os.environ.get("MINIMAX_TARGET_RAM_GB", "64"))
+
     if not cuda_available:
-        blockers.append("NVIDIA GPU が検出されませんでした")
+        blockers.append(
+            f"NVIDIA GPU が検出されませんでした（想定: {target_vram:.0f}GB）。"
+            " nvidia-smi と CUDA 版 PyTorch が必要です。"
+        )
     elif vram_gb is not None and vram_gb < 12:
         blockers.append(f"VRAM が不足しています ({vram_gb:.1f} GB)。H3 は最低でも約 12 GB（量子化+オフロード）必要です")
     if ram_gb < 48 and not cuda_available:
-        blockers.append(f"ホスト RAM が不足しています ({ram_gb:.1f} GB)。H3 の int8 オフロードでも約 75 GB 必要です")
-    elif ram_gb < 64 and cuda_available and (vram_gb or 0) < 40:
-        notes.append("コンシューマ GPU 向けにはホスト RAM 約 75 GB（int8 + CPU オフロード）が推奨されます")
+        blockers.append(
+            f"ホスト RAM が不足しています ({ram_gb:.1f} GB)。24GB GPU 向け INT8 オフロードでは約 {target_ram:.0f}–75 GB が必要です"
+        )
+    elif cuda_available and ram_gb < 48:
+        notes.append("RAM が少なめです。960×544 キャンバスと VAE オフロードで実行します。")
 
     if not h3_weights_present:
         blockers.append("MiniMax-H3 の重みがまだダウンロードされていません")
 
-    h3_ready = cuda_available and h3_weights_present and ram_gb >= 48 and (vram_gb is None or vram_gb >= 12)
-    # Official recipe: 12–16 GB GPU works with int8 + ~75 GB host RAM.
-    if cuda_available and h3_weights_present and (vram_gb or 0) >= 12 and ram_gb >= 64:
-        h3_ready = True
-    if cuda_available and h3_weights_present and (vram_gb or 0) >= 40:
-        h3_ready = True
+    h3_ready = False
+    if cuda_available and h3_weights_present:
+        if (vram_gb or 0) >= 40:
+            h3_ready = True
+        elif (vram_gb or 0) >= 12 and ram_gb >= 48:
+            h3_ready = True
+            notes.append("24GB クラス GPU 向け INT8 + CPU オフロードレシピで H3-Base をロードします（960×544）。")
 
     engine = "minimax_h3" if h3_ready else "cpu_studio"
     if engine == "cpu_studio":

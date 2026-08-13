@@ -23,25 +23,12 @@ def download_h3(family: str = "fl2va") -> str:
     """Download MiniMax H3. family: fl2va | ref2va | both | diffusers."""
     config.ensure_dirs()
     config.H3_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
-    if family == "diffusers":
-        allow = [
-            "modular_model_index.json",
-            "model_index.json",
-            "transformer/*",
-            "text_encoder/*",
-            "tokenizer/*",
-            "processor/*",
-            "vae/*",
-            "audio_vae/*",
-            "scheduler/*",
-            "audio_scheduler/*",
-        ]
+    if family in {"diffusers", "fl2va"}:
+        allow = list(config.H3_DIFFUSERS_PATTERNS)
     elif family == "ref2va":
-        allow = ["model_index.json", "modular_model_index.json", "Ref2VA/*"]
-    elif family == "both":
-        allow = ["model_index.json", "modular_model_index.json", "FL2VA/*", "Ref2VA/*"]
+        allow = ["model_index.json", "modular_model_index.json", "Ref2VA/*", "transformer_ref/*"]
     else:
-        allow = ["model_index.json", "modular_model_index.json", "FL2VA/*"]
+        allow = list(config.H3_DIFFUSERS_PATTERNS) + ["transformer_ref/*", "FL2VA/*", "Ref2VA/*"]
 
     path = snapshot_download(
         repo_id=config.H3_REPO,

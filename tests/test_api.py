@@ -30,6 +30,14 @@ def test_i2v_requires_image():
     assert res.status_code == 400
 
 
+def test_h3_status():
+    res = client.get("/api/h3/status")
+    assert res.status_code == 200
+    body = res.json()
+    assert "loaded" in body
+    assert "complete" in body
+
+
 def test_ui_index():
     res = client.get("/")
     assert res.status_code == 200

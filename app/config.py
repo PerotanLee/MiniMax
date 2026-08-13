@@ -40,6 +40,32 @@ H3_ASPECT_SIZES = {
     "9:16": (768, 1344),
 }
 
+# Official 24GB consumer recipe: 960x544 is ~2.3x faster than 1344x768.
+H3_CONSUMER_ASPECT_SIZES = {
+    "16:9": (960, 544),
+    "21:9": (960, 416),
+    "4:3": (736, 544),
+    "1:1": (544, 544),
+    "3:4": (544, 736),
+    "9:16": (544, 960),
+}
+
+H3_DIFFUSERS_PATTERNS = [
+    "modular_model_index.json",
+    "model_index.json",
+    "transformer/*",
+    "text_encoder/*",
+    "tokenizer/*",
+    "processor/*",
+    "vae/*",
+    "audio_vae/*",
+    "scheduler/*",
+    "audio_scheduler/*",
+]
+
+TARGET_VRAM_GB = float(os.environ.get("MINIMAX_TARGET_VRAM_GB", "24"))
+TARGET_RAM_GB = float(os.environ.get("MINIMAX_TARGET_RAM_GB", "64"))
+
 CPU_ASPECT_SIZES = {
     "16:9": (512, 288),
     "21:9": (512, 224),

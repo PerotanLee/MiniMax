@@ -16,7 +16,8 @@ from PIL import Image
 from app import config, hardware
 from app.engines.base import GenerateRequest, GenerateResult
 from app.engines.cpu_studio import CpuStudioEngine
-from app.engines.minimax_h3 import MiniMaxH3Engine, h3_weights_present
+from app.engines.minimax_h3 import MiniMaxH3Engine
+from app.h3_manager import h3_weights_complete, h3_weights_present, is_loaded
 
 _lock = threading.Lock()
 _jobs: dict[str, "Job"] = {}
@@ -51,6 +52,12 @@ class Job:
 
 def _engine():
     global _cpu_engine, _h3_engine
+    if is_loaded() or h3_weights_complete():
+        info = hardware.probe(h3_weights_present=True)
+        if info.recommended_engine == "minimax_h3" or is_loaded():
+            if _h3_engine is None:
+                _h3_engine = MiniMaxH3Engine()
+            return _h3_engine
     info = hardware.probe(h3_weights_present=h3_weights_present())
     if info.recommended_engine == "minimax_h3":
         if _h3_engine is None:

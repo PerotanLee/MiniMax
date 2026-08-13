@@ -2,33 +2,19 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import os
+from datetime import datetime
 
 from PIL import Image
 
 from app import config
 from app.engines.base import Engine, GenerateRequest, GenerateResult, ProgressFn
+from app.h3_manager import get_pipe, h3_weights_present, load_h3
 from app.media import encode_video, extract_first_frame
 
 
-def h3_weights_present() -> bool:
-    local = config.H3_LOCAL_DIR
-    if (local / "modular_model_index.json").is_file() or (local / "transformer").is_dir():
-        return True
-    if (local / "FL2VA").is_dir():
-        return True
-    hub = config.HF_CACHE / "hub"
-    if hub.is_dir():
-        for child in hub.glob("models--MiniMaxAI--MiniMax-H3"):
-            if child.exists():
-                return True
-    return False
-
-
 def _snap_num_frames(duration_s: float) -> int:
-    # 24 fps, snapped up to 17n+5, duration 5–15 s
     raw = int(round(max(5.0, min(15.0, duration_s)) * 24))
-    # 17n+5
     n = max(0, (raw - 5 + 16) // 17)
     frames = 17 * n + 5
     while frames / 24.0 < 5.0:
@@ -40,51 +26,24 @@ def _snap_num_frames(duration_s: float) -> int:
     return frames
 
 
+def _canvas(aspect: str) -> tuple[int, int]:
+    import torch
+
+    sizes = config.H3_ASPECT_SIZES
+    if torch.cuda.is_available():
+        vram = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        if vram < 40:
+            sizes = config.H3_CONSUMER_ASPECT_SIZES
+    return sizes.get(aspect, sizes["16:9"])
+
+
 class MiniMaxH3Engine(Engine):
     name = "minimax_h3"
 
-    def __init__(self) -> None:
-        self._pipe = None
-        self._loaded_workflow: str | None = None
-
-    def _model_id(self) -> str:
-        if (config.H3_LOCAL_DIR / "modular_model_index.json").is_file():
-            return str(config.H3_LOCAL_DIR)
-        if (config.H3_LOCAL_DIR / "FL2VA" / "model_index.json").is_file():
-            return str(config.H3_LOCAL_DIR)
-        return config.H3_REPO
-
-    def _load(self, workflow: str, progress: ProgressFn):
-        import torch
-        from diffusers import ComponentsManager, ModularPipeline
-
-        if self._pipe is not None and self._loaded_workflow in {workflow, "all"}:
-            return self._pipe
-
-        progress(0.02, "MiniMax H3 を読み込んでいます…")
-        manager = ComponentsManager()
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        if device == "cuda":
-            manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="8GB")
-
-        pipe = ModularPipeline.from_pretrained(
-            self._model_id(),
-            workflow=workflow,
-            components_manager=manager,
-        )
-        dtype = torch.bfloat16 if device == "cuda" else torch.float32
-        pipe.load_components(workflow=workflow, dtype=dtype)
-        if device != "cuda":
-            # Official path is GPU. CPU will almost certainly OOM; still attempt.
-            pass
-        self._pipe = pipe
-        self._loaded_workflow = workflow
-        return pipe
-
     def generate(self, req: GenerateRequest, progress: ProgressFn) -> GenerateResult:
         import torch
-        from diffusers.utils.export_utils import encode_video as df_encode_video
 
+        pipe = get_pipe() or load_h3(progress)
         workflow = {
             "t2v": "t2va",
             "t2i": "t2va",
@@ -92,13 +51,13 @@ class MiniMaxH3Engine(Engine):
             "fl2v": "fl2va",
             "ref2v": "ref2va",
         }.get(req.mode, "t2va")
+        if workflow == "ref2va":
+            raise RuntimeError("Ref2VA 重みはこの 24GB 向けロードでは未取得です。FL2VA（テキスト/画像→動画）を使ってください。")
 
-        pipe = self._load("fl2va" if workflow != "ref2va" else "ref2va", progress)
-        sizes = config.H3_ASPECT_SIZES.get(req.aspect_ratio, config.H3_ASPECT_SIZES["16:9"])
-        width, height = sizes
+        width, height = _canvas(req.aspect_ratio)
         num_frames = 29 if req.mode == "t2i" else _snap_num_frames(req.duration)
-        seed = req.seed if req.seed is not None else int.from_bytes(os_urandom(4), "little")
-        generator = torch.Generator().manual_seed(seed)
+        seed = req.seed if req.seed is not None else int.from_bytes(os.urandom(4), "little")
+        generator = torch.Generator(device="cuda" if torch.cuda.is_available() else "cpu").manual_seed(seed)
 
         kwargs: dict = {
             "prompt": req.prompt,
@@ -110,26 +69,24 @@ class MiniMaxH3Engine(Engine):
         }
         if req.steps:
             kwargs["num_inference_steps"] = req.steps
-        if req.image is not None and workflow == "fl2va":
+        if req.image is not None:
             kwargs["image"] = req.image.convert("RGB")
-        if req.last_image is not None and workflow == "fl2va":
+        if req.last_image is not None:
             kwargs["last_image"] = req.last_image.convert("RGB")
-        if workflow == "ref2va":
-            kwargs["references"] = self._build_references(req)
 
-        progress(0.1, "H3-Base で生成中（768p・ステレオ音声）…")
+        progress(0.12, f"H3-Base 生成中（{width}×{height}・{num_frames}f）…")
         results = pipe(**kwargs)
         videos = results["videos"]
         audio = results["audio"]
         sr = int(results["sampling_rate"])
-
-        from datetime import datetime
 
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         video_path = config.OUTPUT_DIR / f"h3-{req.mode}-{stamp}.mp4"
         preview_path = config.OUTPUT_DIR / f"h3-{req.mode}-{stamp}.png"
 
         try:
+            from diffusers.utils.export_utils import encode_video as df_encode_video
+
             df_encode_video(
                 videos[0],
                 fps=24,
@@ -149,10 +106,7 @@ class MiniMaxH3Engine(Engine):
         extract_first_frame(video_path, preview_path)
         progress(1.0, "完了")
 
-        kind = "image" if req.mode == "t2i" else "video"
         if req.mode == "t2i":
-            # Keep the still as the primary artifact; video is extra.
-            Image.open(preview_path).save(preview_path)
             return GenerateResult(
                 engine=self.name,
                 kind="image",
@@ -160,46 +114,18 @@ class MiniMaxH3Engine(Engine):
                 preview_path=preview_path,
                 width=width,
                 height=height,
-                duration=None,
                 seed=seed,
                 note="MiniMax H3 の先頭フレームを画像として保存しました。",
                 extras={"video_path": str(video_path)},
             )
-
         return GenerateResult(
             engine=self.name,
-            kind=kind,
+            kind="video",
             output_path=video_path,
             preview_path=preview_path,
             width=width,
             height=height,
             duration=num_frames / 24.0,
             seed=seed,
-            note="MiniMax H3-Base（768p、ネイティブステレオ音声）",
+            note="MiniMax H3-Base（24GB INT8 オフロード、ネイティブステレオ音声）",
         )
-
-    def _build_references(self, req: GenerateRequest):
-        from diffusers.modular_pipelines.minimax_h3 import (
-            MiniMaxH3AudioReference,
-            MiniMaxH3ImageReference,
-            MiniMaxH3VideoReference,
-        )
-
-        refs = []
-        if req.image is not None:
-            refs.append(MiniMaxH3ImageReference(image=req.image.convert("RGB")))
-        for path in req.references:
-            suffix = path.suffix.lower()
-            if suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
-                refs.append(MiniMaxH3ImageReference.from_file(str(path)))
-            elif suffix in {".mp4", ".mov", ".webm", ".mkv"}:
-                refs.append(MiniMaxH3VideoReference.from_file(str(path)))
-            elif suffix in {".wav", ".mp3", ".flac", ".ogg", ".m4a"}:
-                refs.append(MiniMaxH3AudioReference.from_file(str(path)))
-        return refs
-
-
-def os_urandom(n: int) -> bytes:
-    import os
-
-    return os.urandom(n)
